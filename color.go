@@ -65,6 +65,10 @@ var encodeTable = sync.OnceValue(func() *[65536]float32 {
 })
 
 func encodeInterp(x float64) float64 {
+	return interpolateSRGB(encodeTable(), x)
+}
+
+func interpolateSRGB(table *[65536]float32, x float64) float64 {
 	if x <= 0 || math.IsNaN(x) {
 		return 0
 	}
@@ -73,7 +77,6 @@ func encodeInterp(x float64) float64 {
 	}
 	pos := x * 65535
 	i := int(pos)
-	table := encodeTable()
 	a, b := float64(table[i]), float64(table[i+1])
 	return a + (b-a)*(pos-float64(i))
 }
@@ -97,15 +100,16 @@ func linear(c color.NRGBA64) linearPixel {
 func quantize(x float64) uint16 { return uint16(math.Round(unit(x) * 65535)) }
 
 func (p linearPixel) encoded() color.NRGBA64 {
+	table := encodeTable()
 	return color.NRGBA64{
-		R: quantize(encodeInterp(p.rgb[0])),
-		G: quantize(encodeInterp(p.rgb[1])),
-		B: quantize(encodeInterp(p.rgb[2])),
+		R: quantize(interpolateSRGB(table, p.rgb[0])),
+		G: quantize(interpolateSRGB(table, p.rgb[1])),
+		B: quantize(interpolateSRGB(table, p.rgb[2])),
 		A: quantize(p.alpha),
 	}
 }
 
-// Geometry and sharpening retain their original rounding.
+// encodedExact is the reference implementation for tests and preserves sharpening's rounding.
 func (p linearPixel) encodedExact() color.NRGBA64 {
 	return color.NRGBA64{R: quantize(encodeSRGB(p.rgb[0])), G: quantize(encodeSRGB(p.rgb[1])), B: quantize(encodeSRGB(p.rgb[2])), A: quantize(p.alpha)}
 }

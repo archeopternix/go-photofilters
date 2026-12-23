@@ -271,7 +271,11 @@ func resample(src image.Image, b image.Rectangle, c RotateConfig, x, y float64) 
 	for k := range sum.rgb {
 		sum.rgb[k] /= sum.alpha
 	}
-	return sum.encodedExact()
+	// Preserve hidden RGB when a positive alpha rounds to transparent.
+	if sum.alpha*65535 < 0.5 {
+		return sum.encodedExact()
+	}
+	return sum.encoded()
 }
 
 // StraightenConfig controls manual or automatic clockwise tilt correction in degrees.
