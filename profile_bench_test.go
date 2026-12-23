@@ -65,6 +65,30 @@ func benchApply(b *testing.B, src image.Image, apply func(context.Context, image
 	}
 }
 
+func BenchmarkLinearSRGBToSRGB(b *testing.B) {
+	src := tiltedStripes(benchW, benchH, 0, false)
+	benchApply(b, src, func(ctx context.Context, s image.Image) error {
+		_, err := LinearSRGBToSRGB(ctx, s)
+		return err
+	})
+}
+
+func BenchmarkMappedSaturation(b *testing.B) {
+	f, err := NewSaturation(SaturationConfig{Amount: -0.4})
+	if err != nil {
+		b.Fatal(err)
+	}
+	src := tiltedStripes(benchW, benchH, 0, false).(*image.NRGBA64)
+	// Give the grayscale stripes chroma so every pixel needs encoding.
+	for i := 2; i < len(src.Pix); i += 8 {
+		src.Pix[i] ^= 0x80
+	}
+	benchApply(b, src, func(ctx context.Context, s image.Image) error {
+		_, err := f.Apply(ctx, s)
+		return err
+	})
+}
+
 // --- Rotation: arbitrary angle, the suspected main hot path ---
 
 func BenchmarkRotateBilinear(b *testing.B) {

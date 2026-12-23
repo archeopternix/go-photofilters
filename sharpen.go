@@ -217,7 +217,7 @@ func applySharpen(ctx context.Context, src image.Image, b image.Rectangle, c Sha
 				target := clamp(original+boost, lo-c.HaloLimit, hi+c.HaloLimit)
 				p := linear(at)
 				p.rgb = p.withLuminance(target, c.Protection)
-				updated := p.encoded()
+				updated := p.encodedExact()
 				d.Applied = d.Applied || updated != at
 				at = updated
 			}

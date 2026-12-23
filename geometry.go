@@ -271,7 +271,7 @@ func resample(src image.Image, b image.Rectangle, c RotateConfig, x, y float64) 
 	for k := range sum.rgb {
 		sum.rgb[k] /= sum.alpha
 	}
-	return sum.encoded()
+	return sum.encodedExact()
 }
 
 // StraightenConfig controls manual or automatic clockwise tilt correction in degrees.

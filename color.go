@@ -47,6 +47,37 @@ func encodeSRGB(x float64) float64 {
 	return 1.055*math.Pow(x, 1/2.4) - .055
 }
 
+// Quantize directly from float64 to preserve exact integer conversions.
+var linear16ToSRGB = sync.OnceValue(func() *[65536]uint16 {
+	table := new([65536]uint16)
+	for i := range table {
+		table[i] = quantize(encodeSRGB(float64(i) / 65535))
+	}
+	return table
+})
+
+var encodeTable = sync.OnceValue(func() *[65536]float32 {
+	table := new([65536]float32)
+	for i := range table {
+		table[i] = float32(encodeSRGB(float64(i) / 65535))
+	}
+	return table
+})
+
+func encodeInterp(x float64) float64 {
+	if x <= 0 || math.IsNaN(x) {
+		return 0
+	}
+	if x >= 1 {
+		return 1
+	}
+	pos := x * 65535
+	i := int(pos)
+	table := encodeTable()
+	a, b := float64(table[i]), float64(table[i+1])
+	return a + (b-a)*(pos-float64(i))
+}
+
 var srgb16ToLinear = sync.OnceValue(func() *[65536]float32 {
 	table := new([65536]float32)
 	for i := range table {
@@ -66,6 +97,16 @@ func linear(c color.NRGBA64) linearPixel {
 func quantize(x float64) uint16 { return uint16(math.Round(unit(x) * 65535)) }
 
 func (p linearPixel) encoded() color.NRGBA64 {
+	return color.NRGBA64{
+		R: quantize(encodeInterp(p.rgb[0])),
+		G: quantize(encodeInterp(p.rgb[1])),
+		B: quantize(encodeInterp(p.rgb[2])),
+		A: quantize(p.alpha),
+	}
+}
+
+// Geometry and sharpening retain their original rounding.
+func (p linearPixel) encodedExact() color.NRGBA64 {
 	return color.NRGBA64{R: quantize(encodeSRGB(p.rgb[0])), G: quantize(encodeSRGB(p.rgb[1])), B: quantize(encodeSRGB(p.rgb[2])), A: quantize(p.alpha)}
 }
 
@@ -159,6 +200,7 @@ func LinearSRGBToSRGB(ctx context.Context, src image.Image) (*image.NRGBA64, err
 		return nil, err
 	}
 	dst := image.NewNRGBA64(b)
+	table := linear16ToSRGB()
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
 			if ((y-b.Min.Y)*b.Dx()+x-b.Min.X)&1023 == 0 {
@@ -167,9 +209,9 @@ func LinearSRGBToSRGB(ctx context.Context, src image.Image) (*image.NRGBA64, err
 				}
 			}
 			c := straightAt(src, x, y)
-			c.R = quantize(encodeSRGB(float64(c.R) / 65535))
-			c.G = quantize(encodeSRGB(float64(c.G) / 65535))
-			c.B = quantize(encodeSRGB(float64(c.B) / 65535))
+			c.R = table[c.R]
+			c.G = table[c.G]
+			c.B = table[c.B]
 			dst.SetNRGBA64(x, y, c)
 		}
 	}
