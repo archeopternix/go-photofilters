@@ -143,11 +143,19 @@ func BenchmarkFlip(b *testing.B) {
 }
 
 func BenchmarkCrop(b *testing.B) {
+	benchmarkCrop(b, false)
+}
+
+func BenchmarkCropNRGBA8(b *testing.B) {
+	benchmarkCrop(b, true)
+}
+
+func benchmarkCrop(b *testing.B, asNRGBA bool) {
 	cr, err := NewCrop(CropConfig{Rect: image.Rect(10, 10, benchW-10, benchH-10)})
 	if err != nil {
 		b.Fatal(err)
 	}
-	src := tiltedStripes(benchW, benchH, 0, false)
+	src := tiltedStripes(benchW, benchH, 0, asNRGBA)
 	benchApply(b, src, func(ctx context.Context, s image.Image) error {
 		_, err := cr.Apply(ctx, s)
 		return err

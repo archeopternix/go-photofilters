@@ -127,17 +127,68 @@ func finish(ctx context.Context, dst *image.NRGBA64, d Diagnostics) (Result, err
 
 func copyRegion(ctx context.Context, src image.Image, r image.Rectangle, origin image.Point, d Diagnostics) (Result, error) {
 	dst := image.NewNRGBA64(image.Rectangle{Min: origin, Max: origin.Add(r.Size())})
+	var err error
+	switch src := src.(type) {
+	case *image.NRGBA64:
+		err = copyRowsNRGBA64(ctx, src, dst, r)
+	case *image.NRGBA:
+		err = copyRowsNRGBA(ctx, src, dst, r)
+	default:
+		err = copyRegionGeneric(ctx, src, dst, r)
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	return finish(ctx, dst, d)
+}
+
+func copyRowsNRGBA64(ctx context.Context, src, dst *image.NRGBA64, r image.Rectangle) error {
+	origin := dst.Rect.Min
+	n := 8 * r.Dx()
+	for y := 0; y < r.Dy(); y++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s := src.PixOffset(r.Min.X, r.Min.Y+y)
+		d := dst.PixOffset(origin.X, origin.Y+y)
+		copy(dst.Pix[d:d+n], src.Pix[s:s+n])
+	}
+	return nil
+}
+
+func copyRowsNRGBA(ctx context.Context, src *image.NRGBA, dst *image.NRGBA64, r image.Rectangle) error {
+	origin := dst.Rect.Min
+	n := 4 * r.Dx()
+	for y := 0; y < r.Dy(); y++ {
+		if y%64 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		si := src.PixOffset(r.Min.X, r.Min.Y+y)
+		di := dst.PixOffset(origin.X, origin.Y+y)
+		d := dst.Pix[di : di+2*n]
+		for i, v := range src.Pix[si : si+n] {
+			d[2*i] = v
+			d[2*i+1] = v
+		}
+	}
+	return nil
+}
+
+func copyRegionGeneric(ctx context.Context, src image.Image, dst *image.NRGBA64, r image.Rectangle) error {
+	origin := dst.Rect.Min
 	for y := 0; y < r.Dy(); y++ {
 		for x := 0; x < r.Dx(); x++ {
 			if (y*r.Dx()+x)&1023 == 0 {
 				if err := ctx.Err(); err != nil {
-					return Result{}, err
+					return err
 				}
 			}
 			dst.SetNRGBA64(origin.X+x, origin.Y+y, straightAt(src, r.Min.X+x, r.Min.Y+y))
 		}
 	}
-	return finish(ctx, dst, d)
+	return nil
 }
 
 func skip(ctx context.Context, src image.Image, d Diagnostics) (Result, error) {
