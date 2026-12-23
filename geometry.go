@@ -320,28 +320,69 @@ func NewStraighten(values ...StraightenConfig) (Straighten, error) {
 // Config returns the configured tilt correction.
 func (f Straighten) Config() StraightenConfig { return f.config }
 
+// StraightenEstimate reports the corrective angle, not the measured tilt.
+type StraightenEstimate struct {
+	AngleDegrees, Confidence float64
+	Applicable               bool
+	Warnings                 []string
+}
+
+// EstimateStraighten measures a correction without rendering an image.
+// A manual configuration returns its configured correction.
+func EstimateStraighten(ctx context.Context, src image.Image, values ...StraightenConfig) (StraightenEstimate, error) {
+	f, err := NewStraighten(values...)
+	if err != nil {
+		return StraightenEstimate{}, err
+	}
+	return f.estimate(ctx, src)
+}
+
+func (f Straighten) estimate(ctx context.Context, src image.Image) (StraightenEstimate, error) {
+	c := f.config
+	if c.Mode != Auto {
+		if _, err := bounds(ctx, src); err != nil {
+			return StraightenEstimate{}, err
+		}
+		return StraightenEstimate{AngleDegrees: c.AngleDegrees, Applicable: c.AngleDegrees != 0}, nil
+	}
+	s, err := sampleImage(ctx, src, image.Rectangle{}, defaultSampleEdge)
+	if err != nil {
+		return StraightenEstimate{}, err
+	}
+	tilt, confidence, err := estimateTilt(ctx, s, c.MaxAngle)
+	if err != nil {
+		return StraightenEstimate{}, err
+	}
+
+	e := StraightenEstimate{Confidence: confidence}
+	if confidence < c.MinConfidence || confidence == 0 {
+		e.Warnings = []string{"insufficient evidence for a dominant tilt"}
+	} else if math.Abs(tilt) >= .15 {
+		e.AngleDegrees = -tilt
+		e.Applicable = true
+	}
+	return e, ctx.Err()
+}
+
 // Apply corrects a manual angle or a dominant tilt supported by image edges.
 func (f Straighten) Apply(ctx context.Context, src image.Image) (Result, error) {
 	c := f.config
 	d := Diagnostics{Filter: "Straighten"}
 	angle := c.AngleDegrees
 	if c.Mode == Auto {
-		s, err := sampleImage(ctx, src, image.Rectangle{}, defaultSampleEdge)
+
+		e, err := f.estimate(ctx, src)
 		if err != nil {
 			return Result{}, err
 		}
-		tilt, confidence, err := estimateTilt(ctx, s, c.MaxAngle)
-		if err != nil {
-			return Result{}, err
-		}
+		confidence := e.Confidence
 		d.Confidence = &confidence
-		if confidence < c.MinConfidence || confidence == 0 || math.Abs(tilt) < .15 {
-			if confidence < c.MinConfidence || confidence == 0 {
-				d.Warnings = []string{"insufficient evidence for a dominant tilt"}
-			}
+		if !e.Applicable {
+			d.Warnings = e.Warnings
 			return skip(ctx, src, d)
 		}
-		angle = -tilt
+		angle = e.AngleDegrees
+
 	}
 	return rotate(ctx, src, RotateConfig{AngleDegrees: angle, Canvas: c.Canvas, Interpolation: c.Interpolation, Fill: c.Fill}, d)
 }
