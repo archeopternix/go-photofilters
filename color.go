@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 )
 
 type rgb [3]float64
@@ -46,8 +47,20 @@ func encodeSRGB(x float64) float64 {
 	return 1.055*math.Pow(x, 1/2.4) - .055
 }
 
+var srgb16ToLinear = sync.OnceValue(func() *[65536]float32 {
+	table := new([65536]float32)
+	for i := range table {
+		table[i] = float32(decodeSRGB(float64(i) / 65535))
+	}
+	return table
+})
+
 func linear(c color.NRGBA64) linearPixel {
-	return linearPixel{rgb{decodeSRGB(float64(c.R) / 65535), decodeSRGB(float64(c.G) / 65535), decodeSRGB(float64(c.B) / 65535)}, float64(c.A) / 65535}
+	table := srgb16ToLinear()
+	return linearPixel{
+		rgb:   rgb{float64(table[c.R]), float64(table[c.G]), float64(table[c.B])},
+		alpha: float64(c.A) / 65535,
+	}
 }
 
 func quantize(x float64) uint16 { return uint16(math.Round(unit(x) * 65535)) }
