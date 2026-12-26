@@ -17,6 +17,10 @@ type linearPixel struct {
 
 func straightAt(src image.Image, x, y int) color.NRGBA64 {
 	switch im := src.(type) {
+	case *pointSource:
+		return straightAt(im.Image, x, y)
+	case maskedSource:
+		return im.NRGBA64At(x, y)
 	case *image.NRGBA64:
 		return im.NRGBA64At(x, y)
 	case *image.NRGBA:
@@ -168,6 +172,10 @@ func (p rgb) withGains(gain rgb, protection Protection) rgb {
 }
 
 func mapPixels(ctx context.Context, src image.Image, d Diagnostics, fn func(x, y int, p rgb) rgb) (Result, error) {
+	if probe, ok := src.(*pointSource); ok {
+		probe.transform = fn
+		return Result{Diagnostics: d}, ctx.Err()
+	}
 	b, err := bounds(ctx, src)
 	if err != nil {
 		return Result{}, err

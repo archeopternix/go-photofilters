@@ -192,6 +192,9 @@ func copyRegionGeneric(ctx context.Context, src image.Image, dst *image.NRGBA64,
 }
 
 func skip(ctx context.Context, src image.Image, d Diagnostics) (Result, error) {
+	if _, ok := src.(*pointSource); ok {
+		return Result{Diagnostics: d}, ctx.Err()
+	}
 	b, err := bounds(ctx, src)
 	if err != nil {
 		return Result{}, err

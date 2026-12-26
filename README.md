@@ -72,4 +72,77 @@ For additive corrections, use `NeutralForCast` and pass the sample to `EstimateC
 
 Use `DetectScanFrame` for asymmetric, opaque black or grainy scan borders. It augments `DetectBlackFrame` with independent edge measurements. Apply `ScanCrop` to the measured rectangle for an optional inward margin before creating a crop filter.
 
+## Local restoration and geometry
+
+Use `EstimateResidualLAB` after global cast correction. `MeasureNoise` samples native pixels and provides `Denoise` and `Contrast` estimates. Apply `ResidualLAB`, `ChromaDenoise` and `CLAHE` independently or as pipeline stages. Skip an empty residual estimate.
+
+`QualityRotation` uses Lanczos resampling for fine rotations on RGBA64Image sources. `Resize` limits the longer side. The `preview` subpackage provides composable geometry, flat-field correction and linear-light reduction.
+
+## Masked blending
+
+`NewMaskedBlend` takes one configuration with a global filter and optional layers. Each layer transforms the original source. Supply one Gray16 mask with the same bounds as the source per layer. Set confidence and opacity explicitly. Confidence gates the layer and opacity scales the mask. Overlapping weights above one are normalized in linear RGB.
+
+```go
+global, err := filters.NewExposure(filters.ExposureConfig{})
+if err != nil {
+    return filters.Result{}, err
+}
+lift, err := filters.NewExposure(filters.ExposureConfig{EV: 0.5})
+if err != nil {
+    return filters.Result{}, err
+}
+blend, err := filters.NewMaskedBlend(filters.MaskedBlendConfig{
+    Global: global,
+    Layers: []filters.MaskedLayer{
+        {Name: "foreground", Mask: mask, Filter: lift, Confidence: 1, Opacity: 0.8},
+    },
+    Feather: filters.FeatherConfig{Method: filters.FeatherGuided},
+})
+if err != nil {
+    return filters.Result{}, err
+}
+return blend.Apply(ctx, src)
+```
+
+The constructor copies masks and defaults the confidence threshold to 0.5. Feathering defaults to off. Distance feathering uses the full transition width as a fraction of the shorter side. Gaussian feathering uses three box passes. Guided feathering uses log luminance and falls back to distance feathering when the absolute change exceeds 25% of mask mass. Erosion excludes boundary pixels from estimation while preserving render coverage.
+
+The compositor accumulates 256 rows at a time. Mask refinement uses additional full-frame buffers. Run `go test -bench BenchmarkMaskedBlend24MP -benchtime 1x -benchmem` to sample heap growth during an exposure blend without refinement.
+
+## Applying a single mask
+
+Call `filters.ApplyMasked(ctx, src, filter, mask)` to apply a correction to a Gray16 selection and preserve the original elsewhere. The mask must match the source bounds, including the origin. Zero excludes a pixel and 65535 gives full coverage. Automatic estimates use selected pixels. The single-filter helper accepts small selections, sharpen and optical vignette. Geometry operations are excluded. Both the helper and the compositor accept tone curves, HSL, presence, grain, creative vignette, noise reduction, residual LAB, chroma denoising and CLAHE. Neighborhood filters can allocate a full-size intermediate image.
+
+## Semantic restoration
+
+Supply your own class labels and masks. The library estimates a global correction and regularizes the regional white balance and exposure against it. Expected colors are optional and use linear sRGB in [0,1] or D65 Lab. A zero spread means the uncertainty is unknown. Use scene hints to preserve intentional warm light, monochrome images or low-key lighting.
+
+```go
+cfg := filters.DefaultSemanticRestorationConfig()
+cfg.Region.Regions = []filters.SemanticRegion{
+    {
+        ClassName: "reference card", Mask: card, Confidence: 0.95,
+        ExpectedColor: &filters.ColorExpectation{
+            Space: "linear_rgb", Mean: [3]float64{0.18, 0.18, 0.18},
+        },
+    },
+}
+restore, err := filters.NewSemanticRestoration(cfg)
+if err != nil {
+    return filters.Result{}, err
+}
+report, err := restore.Estimate(ctx, src)
+if err != nil {
+    return filters.Result{}, err
+}
+plan, err := filters.NewMaskedBlend(report.Plan)
+if err != nil {
+    return filters.Result{}, err
+}
+return plan.Apply(ctx, src)
+```
+
+Call `restore.Apply(ctx, src)` directly when you do not need a report. The report includes regional support, confidence, clipping, reliability, weights, rejection reasons and manual settings. A plan can be reused on images with identical bounds and aligned content. If no region qualifies, the global restoration runs alone.
+
+Defaults use guided feathering, one pixel of analysis erosion, a class share cap of 0.25, a local log-gain limit of 0.25 and an exposure limit of 0.6 EV. These estimates are heuristic. Review the report and output before batch processing.
+
 The library is MIT licensed. See the [implementation concept](docs/gophotofilters_concept_v1.0.md) for the full scope and recommended filter order.
