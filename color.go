@@ -21,6 +21,13 @@ func straightAt(src image.Image, x, y int) color.NRGBA64 {
 		return straightAt(im.Image, x, y)
 	case maskedSource:
 		return im.NRGBA64At(x, y)
+	case *image.RGBA:
+		// Opaque preview frames can be read directly without allocating a color per pixel.
+		p := im.RGBAAt(x, y)
+		if p.A == 255 {
+			return color.NRGBA64{R: uint16(p.R) * 257, G: uint16(p.G) * 257, B: uint16(p.B) * 257, A: 65535}
+		}
+		return color.NRGBA64Model.Convert(p).(color.NRGBA64)
 	case *image.NRGBA64:
 		return im.NRGBA64At(x, y)
 	case *image.NRGBA:

@@ -108,9 +108,19 @@ The constructor copies masks and defaults the confidence threshold to 0.5. Feath
 
 The compositor accumulates 256 rows at a time. Mask refinement uses additional full-frame buffers. Run `go test -bench BenchmarkMaskedBlend24MP -benchtime 1x -benchmem` to sample heap growth during an exposure blend without refinement.
 
-## Applying a single mask
+## Applying a filter with or without a mask
 
-Call `filters.ApplyMasked(ctx, src, filter, mask)` to apply a correction to a Gray16 selection and preserve the original elsewhere. The mask must match the source bounds, including the origin. Zero excludes a pixel and 65535 gives full coverage. Automatic estimates use selected pixels. The single-filter helper accepts small selections, sharpen and optical vignette. Geometry operations are excluded. Both the helper and the compositor accept tone curves, HSL, presence, grain, creative vignette, noise reduction, residual LAB, chroma denoising and CLAHE. Neighborhood filters can allocate a full-size intermediate image.
+Pass a nil mask to call `filter.Apply(ctx, src)` directly, including for geometry operations. Supply a Gray16 mask to preserve the original outside the selection.
+
+```go
+whole, err := filters.ApplyMasked(ctx, src, filter, nil)
+if err != nil {
+    return err
+}
+selected, err := filters.ApplyMasked(ctx, src, filter, mask)
+```
+
+The mask must match the source bounds, including the origin. Zero excludes a pixel and 65535 gives full coverage. Automatic estimates use selected pixels. With a mask, geometry operations are excluded. Both the helper and the compositor accept small selections, tone curves, HSL, presence, grain, creative vignette, noise reduction, residual LAB, chroma denoising and CLAHE. The helper also accepts sharpen and optical vignette. Neighborhood filters can allocate a full-size intermediate image.
 
 ## Semantic restoration
 

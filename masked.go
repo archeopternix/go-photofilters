@@ -40,6 +40,27 @@ type MaskedBlendConfig struct {
 	Protection    Protection
 	MinConfidence float64
 }
+
+// MaskedBlend applies a global filter and optional masked layer filters to one
+// image and combines the results per pixel in linear RGB.
+//
+// Each MaskedLayer requires an *image.Gray16 mask with the source bounds.
+// Zero excludes a pixel and 65535 gives full coverage. The layer weight is
+// coverage times Opacity, clamped to [0,1]. If the weights sum to more than
+// one, they are normalized and the global filter receives zero weight.
+// Otherwise the global filter receives the remaining weight.
+//
+// Layers below MinConfidence are skipped and reported in Diagnostics.
+// Confidence never scales the weights.
+//
+// NewMaskedBlend accepts only supported pixel-value filters for Global and
+// layers. It rejects geometry operations such as Crop, Rotate, Flip,
+// Straighten and DetectBlackFrame. Apply rejects mismatched mask bounds
+// without resizing masks.
+//
+// Apply leaves the source unchanged and returns an independently owned
+// *image.NRGBA64 with Diagnostics describing skipped layers, normalization
+// and warnings.
 type MaskedBlend struct{ config MaskedBlendConfig }
 
 // Snapshot pointers so changes through a caller's filter cannot alter a blend.
@@ -164,10 +185,6 @@ type activeLayer struct {
 }
 
 func (f MaskedBlend) Apply(ctx context.Context, src image.Image) (Result, error) {
-	return f.apply(ctx, src, false)
-}
-
-func (f MaskedBlend) apply(ctx context.Context, src image.Image, single bool) (Result, error) {
 	b, err := bounds(ctx, src)
 	if err != nil {
 		return Result{}, err
@@ -189,19 +206,19 @@ func (f MaskedBlend) apply(ctx context.Context, src image.Image, single bool) (R
 			return Result{}, err
 		}
 		warn := func(msg string) { d.Warnings = append(d.Warnings, fmt.Sprintf("layer %d (%s): %s", i, l.Name, msg)) }
-		if count == 0 || !single && count < (b.Dx()*b.Dy()+999)/1000 {
+		if count == 0 {
 			warn("insufficient mask support")
 			continue
 		}
 		if runs > max(32, count/4) && runs > b.Dy() {
 			warn("fragmented mask")
-			l.Confidence *= .8
 		}
 		if l.Confidence < c.MinConfidence {
 			warn("low confidence")
 			continue
 		}
 		if l.Opacity == 0 {
+			warn("zero opacity")
 			continue
 		}
 		if c.Feather.ClosePixels > 0 {
@@ -306,7 +323,7 @@ func (f MaskedBlend) apply(ctx context.Context, src image.Image, single bool) (R
 					return Result{}, err
 				}
 				for x := r.Min.X; x < r.Max.X; x++ {
-					w := float32(float64(l.Mask.Gray16At(x, y).Y) * l.Opacity / 65535)
+					w := float32(unit(float64(l.Mask.Gray16At(x, y).Y) * l.Opacity / 65535))
 					if w == 0 {
 						continue
 					}
@@ -377,8 +394,15 @@ func (s maskedSource) NRGBA64At(x, y int) color.NRGBA64 {
 }
 
 // ApplyMasked blends a filter into the original image with one coverage mask.
+// A nil mask calls filter.Apply directly, including for geometry operations.
 // Spatial corrections run with their original image coordinates and context.
 func ApplyMasked(ctx context.Context, src image.Image, filter Filter, mask *image.Gray16) (Result, error) {
+	if mask == nil {
+		if v := reflect.ValueOf(filter); filter == nil || v.Kind() == reflect.Pointer && v.IsNil() {
+			return Result{}, fmt.Errorf("nil filter")
+		}
+		return filter.Apply(ctx, src)
+	}
 	if !validMask(mask) {
 		return Result{}, fmt.Errorf("invalid mask")
 	}
@@ -388,7 +412,7 @@ func ApplyMasked(ctx context.Context, src image.Image, filter Filter, mask *imag
 	}
 	global := Exposure{}
 	layer := MaskedLayer{Filter: filter, Mask: mask, Confidence: 1, Opacity: 1}
-	return (MaskedBlend{MaskedBlendConfig{Global: global, Layers: []MaskedLayer{layer}}}).apply(ctx, src, true)
+	return (MaskedBlend{MaskedBlendConfig{Global: global, Layers: []MaskedLayer{layer}}}).Apply(ctx, src)
 }
 
 func maskSupport(ctx context.Context, m *image.Gray16) (image.Rectangle, int, int, error) {
